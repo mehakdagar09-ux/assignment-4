@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Secure Connect Platform</title>
+  <style>
+    *{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#f3f6fb;color:#172033;margin:0}
+    header{background:#182b4d;color:white;padding:22px;text-align:center}main{max-width:950px;margin:24px auto;padding:0 16px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+    section{background:white;padding:20px;border-radius:12px;box-shadow:0 3px 15px #10204012;margin-bottom:16px}
+    input,textarea,button{width:100%;padding:11px;margin:6px 0;border:1px solid #ccd4e0;border-radius:7px;font:inherit}
+    button{background:#315caa;color:white;border:0;cursor:pointer}button:hover{background:#244986}
+    #status{white-space:pre-wrap;background:#eef3fa;padding:12px;border-radius:8px;min-height:42px}
+    #messages{height:190px;overflow:auto;background:#f7f9fc;padding:10px;border-radius:8px}
+    .note{border-bottom:1px solid #e3e8ef;padding:8px 0}
+  </style>
+</head>
+<body>
+<header><h1>Secure Connect</h1><p>Authentication • Personal Notes • Real-Time Chat</p></header>
+<main>
+  <div class="grid">
+    <section><h2>Sign up</h2>
+      <input id="suName" placeholder="Username"><input id="suEmail" placeholder="Email">
+      <input id="suPass" type="password" placeholder="Password (minimum 6 characters)">
+      <button onclick="signup()">Create account</button>
+    </section>
+    <section><h2>Log in</h2>
+      <input id="liEmail" placeholder="Email"><input id="liPass" type="password" placeholder="Password">
+      <button onclick="login()">Log in</button><button onclick="logout()">Log out</button>
+      <p id="who">Not logged in</p>
+    </section>
+  </div>
+  <section><h2>My secure notes</h2>
+    <input id="noteTitle" placeholder="Note title"><textarea id="noteContent" placeholder="Write your note"></textarea>
+    <button onclick="addNote()">Save note</button><button onclick="loadNotes()">Refresh notes</button><div id="notes"></div>
+  </section>
+  <section><h2>Real-time general chat</h2>
+    <div id="messages"></div><input id="chatText" placeholder="Write a message">
+    <button onclick="sendMessage()">Send message</button><button onclick="connectChat()">Connect chat</button>
+  </section>
+  <section><h2>Server response</h2><div id="status">Ready. Create an account or log in to begin.</div></section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+let token = "", socket = null;
+const statusBox = document.getElementById("status");
+function show(value){statusBox.textContent=typeof value==="string"?value:JSON.stringify(value,null,2)}
+async function api(url,method="GET",body){
+  const headers={"Content-Type":"application/json"};
+  if(token) headers.Authorization="Bearer "+token;
+  const response=await fetch(url,{method,headers,body:body?JSON.stringify(body):undefined});
+  const data=await response.json(); show(data); return {ok:response.ok,data};
+}
+async function signup(){
+  const r=await api("/api/auth/signup","POST",{username:suName.value,email:suEmail.value,password:suPass.value});
+  if(r.ok) show(r.data);
+}
+async function login(){
+  const r=await api("/api/auth/login","POST",{email:liEmail.value,password:liPass.value});
+  if(r.ok){token=r.data.token;who.textContent="Logged in as "+r.data.user.username+" ("+r.data.user.role+")";await loadNotes();}
+}
+function logout(){token="";if(socket)socket.disconnect();socket=null;who.textContent="Not logged in";show("Logged out.");}
+async function loadNotes(){
+  if(!token)return show("Please log in first.");
+  const r=await api("/api/notes"); if(r.ok) notes.innerHTML=r.data.map(n=>`<div class="note"><b>${escapeHtml(n.title)}</b><p>${escapeHtml(n.content)}</p><button onclick="deleteNote('${n.id}')">Delete</button></div>`).join("")||"No notes yet.";
+}
+async function addNote(){
+  const r=await api("/api/notes","POST",{title:noteTitle.value,content:noteContent.value});
+  if(r.ok){noteTitle.value="";noteContent.value="";await loadNotes();}
+}
+async function deleteNote(id){await api("/api/notes/"+id,"DELETE");await loadNotes();}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function connectChat(){
+  if(!token)return show("Please log in before connecting to chat.");
+  if(socket)socket.disconnect();
+  socket=io({auth:{token}});
+  socket.on("connect",()=>show("Chat connected."));
+  socket.on("connect_error",e=>show("Chat error: "+e.message));
+  socket.on("chat:system",d=>addMessage("SYSTEM",d.message));
+  socket.on("chat:message",d=>addMessage(d.username,d.message));
+}
+function addMessage(name,msg){const line=document.createElement("p");line.textContent=name+": "+msg;messages.appendChild(line);messages.scrollTop=messages.scrollHeight;}
+function sendMessage(){if(!socket?.connected)return show("Connect chat first.");socket.emit("chat:message",{message:chatText.value});chatText.value="";}
+</script>
+</body></html>
